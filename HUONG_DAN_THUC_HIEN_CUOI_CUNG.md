@@ -195,7 +195,7 @@ Phải in ra `[1, 3, 224, 224]`.
 
 ## 5. Đẩy mã nguồn lên bo mạch
 
-Giả sử bo mạch có IP `192.168.1.252`, user `arduino`. Kiểm tra IP bằng `hostname -I` trên bo mạch.
+Giả sử bo mạch có IP `10.226.25.250`, user `arduino`. Kiểm tra IP bằng `hostname -I` trên bo mạch.
 
 ### 5.1. Chuẩn bị môi trường trên bo mạch (chỉ làm lần đầu)
 
@@ -220,7 +220,7 @@ sudo systemctl enable mosquitto
 ### 5.2. Đẩy code
 
 ```powershell
-scp -r product\src product\config product\tools product\models arduino@192.168.1.252:/home/arduino/edge_counter/
+scp -r product\src product\config product\tools product\models arduino@10.226.25.250:/home/arduino/edge_counter/
 ```
 
 Khỏi phải nhập mật khẩu mỗi lần thì tạo khóa SSH một lần. Khi được hỏi passphrase thì
@@ -228,7 +228,7 @@ nhấn Enter hai lần để bỏ trống:
 
 ```powershell
 ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\id_ed25519_board
-type $env:USERPROFILE\.ssh\id_ed25519_board.pub | ssh arduino@192.168.1.252 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"
+type $env:USERPROFILE\.ssh\id_ed25519_board.pub | ssh arduino@10.226.25.250 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"
 ```
 
 Lệnh thứ hai là lần cuối phải nhập mật khẩu. Sau đó thêm
@@ -257,14 +257,14 @@ model:
 ---
 
 ## 6. Vận hành
-
+Cần cấu hình máy tính có địa chỉ IP tĩnh 10.226.25.25 trước
 ### 6.1. Khởi động dashboard giám sát trên máy tính (làm trước)
 
 Sửa `BROKER_HOST` trong [product/dashboard/monitor_subscriber.py](product/dashboard/monitor_subscriber.py)
 thành IP bo mạch (giá trị mặc định là `"localhost"`, chỉ đúng khi broker chạy trên máy tính):
 
 ```python
-BROKER_HOST = "192.168.1.252"
+BROKER_HOST = "10.226.25.250"
 ```
 
 ```powershell
@@ -278,6 +278,9 @@ Dashboard lắng nghe topic `lab/conveyor/counter` và ghi nhật ký vào `coun
 ```bash
 cd ~/edge_counter
 python3 -u src/main.py
+./run.sh start 
+./run.sh log
+./run.sh stop
 ```
 
 > Dùng `python3 -u` khi chuyển hướng output ra file hoặc qua `grep`, nếu không Python sẽ đệm
@@ -399,7 +402,7 @@ Hệ thống nhận **12 màu cơ bản**: `red`, `orange`, `yellow`, `green`, `
 | Đếm hụt khi băng tải chạy nhanh | Nắp dịch quá ~30px giữa 2 lần suy luận | Giảm `detect_interval`, hoặc giảm tốc độ băng tải |
 | Nhận diện sai màu | Chiếu sáng không đều, bóng gắt, phản quang | Cải thiện đèn; nếu cần thì nới `color.confidence_threshold` |
 | FPS thấp hơn ~15 | Nóng gây tụt tần số, hoặc còn dùng mô hình 320 | Chạy `tools/benchmark_board.py` xem nhiệt độ CPU và thời gian suy luận; gắn tản nhiệt |
-| Dashboard không nhận được gì | `BROKER_HOST` chưa trỏ đúng IP bo mạch, hoặc firewall chặn cổng 1883 | Sửa `BROKER_HOST`; kiểm tra bằng `mosquitto_sub -h 192.168.1.252 -t lab/conveyor/counter` |
+| Dashboard không nhận được gì | `BROKER_HOST` chưa trỏ đúng IP bo mạch, hoặc firewall chặn cổng 1883 | Sửa `BROKER_HOST`; kiểm tra bằng `mosquitto_sub -h 10.226.25.250 -t lab/conveyor/counter` |
 | Hết dung lượng khi cài đặt | Thẻ nhớ bo mạch gần đầy | Kiểm tra `df -h /`; xóa log và file không dùng |
 
 ### Hai hướng tối ưu đã thử và KHÔNG dùng được

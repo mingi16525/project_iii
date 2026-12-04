@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 import paho.mqtt.client as mqtt
 
-BROKER_HOST = "localhost"   # Thay bằng IP của Broker (hoặc localhost nếu chạy broker trên Laptop)
+BROKER_HOST = "10.226.25.250"   # Thay bằng IP của Broker (hoặc localhost nếu chạy broker trên Laptop)
 BROKER_PORT = 1883
 TOPIC = "lab/conveyor/counter"
 CSV_FILE = "counter_records.csv"
@@ -66,7 +66,7 @@ def on_message(client, userdata, msg):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="MQTT Monitoring Subscriber Dashboard")
-    parser.add_argument("--broker", default="192.168.1.52", help="Địa chỉ IP của MQTT Broker (mặc định IP bo mạch: 192.168.1.52)")
+    parser.add_argument("--broker", default="10.226.25.250", help="Địa chỉ IP của MQTT Broker (mặc định IP bo mạch: 192.168.1.52)")
     parser.add_argument("--port", type=int, default=1883, help="Cổng MQTT (mặc định 1883)")
     args = parser.parse_args()
 
