@@ -63,17 +63,17 @@ class LineCounter:
 
             prev_cx, prev_cy = trajectory[-2]
             curr_cx, curr_cy = current_centroid
+            first_pos = tracker.get_first(obj_id) if hasattr(tracker, "get_first") else None
+            first_y = first_pos[1] if first_pos is not None else trajectory[0][1]
 
-            # Kiểm tra điều kiện cắt vạch theo hướng quy định
+            # Kiểm tra điều kiện cắt vạch theo hướng quy định.
+            # Không đếm nếu vật thể sinh ra đã ở phía sau vạch (first_y >= line_y với "down").
             crossed = False
             if self.direction == "down":
-                if prev_cy <= self.line_y and curr_cy > self.line_y:
+                if (prev_cy <= self.line_y < curr_cy) or (first_y < self.line_y <= curr_cy):
                     crossed = True
-                elif prev_cy < self.line_y and (curr_cy >= self.line_y - self.buffer_zone and curr_cy > prev_cy):
-                    if prev_cy <= self.line_y < curr_cy:
-                        crossed = True
             elif self.direction == "up":
-                if prev_cy >= self.line_y and curr_cy < self.line_y:
+                if (prev_cy >= self.line_y > curr_cy) or (first_y > self.line_y >= curr_cy):
                     crossed = True
 
             if crossed:

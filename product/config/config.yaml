@@ -13,7 +13,7 @@ camera:
   # LƯU Ý trên bo mạch Qualcomm: /dev/video0 và /dev/video1 là bộ mã hóa/giải mã video cứng
   # Venus của SoC, KHÔNG phải camera. Webcam USB nhận node cao hơn (thường /dev/video2).
   # Tìm đúng node bằng: v4l2-ctl --list-devices
-  index: "/dev/video2"
+  index: "/dev/video0"
   stream_url: "http://192.168.1.50:8080/video" # URL luồng stream khi dùng camera qua Wi-Fi/LAN
   video_file: "simulation/conveyor_simulation.mp4" # File video khi chọn chế độ mô phỏng
   width: 640
@@ -29,7 +29,7 @@ camera:
   # Bật true khi dùng camera/driver KHÔNG tôn trọng buffer_size (độ trễ tăng dần theo thời gian
   # chạy, nắp nhảy xa giữa 2 lần detect rồi bị đếm hụt), thường gặp với stream RTSP qua mạng.
   # Chỉ áp dụng cho webcam/stream; nguồn "video" luôn đọc tuần tự đủ frame.
-  threaded_capture: false
+  threaded_capture: true
   # Chế độ nén của webcam UVC. MJPG thường cho FPS cao hơn YUYV thô; đặt "" để dùng mặc định.
   fourcc: "MJPG"
 
@@ -53,6 +53,7 @@ counter:
   buffer_zone: 25                   # Vùng đệm pixel quanh vạch để chống rung / đếm trùng
   direction: "down"                 # Hướng di chuyển nắp chai: "down" (từ trên xuống) hoặc "up"
   max_disappeared_frames: 10        # Số frame tối đa nắp biến mất trước khi xóa khỏi tracker
+  max_track_distance: 60            # Bán kính khớp cơ bản (px) trước khi cộng thêm gating theo tốc độ
 
 color:
   enabled: true
@@ -73,3 +74,13 @@ mqtt:
 display:
   show_window: false                # Đặt false khi chạy trên bo mạch (Headless Mode), đặt true nếu có cắm màn hình HDMI
   window_name: "Edge AI Bottle Cap Counter - Project III"
+
+stream:
+  enabled: true
+  port: 8080
+  max_fps: 10
+  jpeg_quality: 70
+
+profiling:
+  enabled: true
+  report_every: 150

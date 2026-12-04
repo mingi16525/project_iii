@@ -8,6 +8,7 @@ Hỗ trợ suy luận đa nền tảng:
 """
 
 import os
+import time
 import cv2
 import numpy as np
 
@@ -27,6 +28,8 @@ class ObjectDetector:
         self.output_details = None
         self.backend = "mock"
         self.is_mock_mode = False
+        self.last_timings = {}
+        self._onnx_input_name = None
 
         self._load_model()
 
@@ -65,7 +68,9 @@ class ObjectDetector:
                 sess_opts.intra_op_num_threads = 4  # Tận dụng tối đa 4 nhân CPU Qualcomm
                 sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
                 sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
                 self.model_obj = ort.InferenceSession(self.model_path, sess_opts, providers=['CPUExecutionProvider'])
+                self._onnx_input_name = self.model_obj.get_inputs()[0].name
                 self.backend = "onnx"
 
             elif ext == ".tflite" or self.requested_runtime == "tflite":
@@ -134,17 +139,27 @@ class ObjectDetector:
         return self._decode_yolo_output(raw_output, (w_orig, h_orig))
 
     def _infer_onnx(self, frame):
+        t0 = time.perf_counter()
         h_orig, w_orig = frame.shape[:2]
-        img_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        resized = cv2.resize(img_rgb, (self.input_width, self.input_height))
-        normalized = resized.astype(np.float32) / 255.0
-        input_tensor = np.transpose(normalized, (2, 0, 1))
-        input_tensor = np.expand_dims(input_tensor, axis=0)
+        input_tensor = cv2.dnn.blobFromImage(
+            frame, 1.0 / 255.0, (self.input_width, self.input_height),
+            swapRB=True, crop=False
+        )
+        t1 = time.perf_counter()
 
-        input_name = self.model_obj.get_inputs()[0].name
+        input_name = self._onnx_input_name or self.model_obj.get_inputs()[0].name
         raw_output = self.model_obj.run(None, {input_name: input_tensor})[0]
+        t2 = time.perf_counter()
 
-        return self._decode_yolo_output(raw_output, (w_orig, h_orig))
+        boxes = self._decode_yolo_output(raw_output, (w_orig, h_orig))
+        t3 = time.perf_counter()
+
+        self.last_timings = {
+            "det_pre": (t1 - t0) * 1000.0,
+            "det_infer": (t2 - t1) * 1000.0,
+            "det_post": (t3 - t2) * 1000.0,
+        }
+        return boxes
 
     def _decode_yolo_output(self, raw_output, orig_shape):
         orig_w, orig_h = orig_shape

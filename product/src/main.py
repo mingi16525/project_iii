@@ -6,6 +6,7 @@ Tương thích triển khai bo mạch Arduino Qualcomm Linux & Kiểm thử linh
 
 import os
 import sys
+import math
 import time
 import signal
 import yaml
@@ -21,6 +22,7 @@ from src.core.color_analyzer import ColorAnalyzer
 from src.comms.mqtt_client import MqttPublisher
 from src.utils.visualizer import Visualizer
 from src.utils.streamer import start_stream_server
+from src.utils.profiler import StageProfiler
 
 
 def load_config(config_path="config/config.yaml"):
@@ -48,6 +50,8 @@ def main():
     color_cfg = cfg.get("color", {})
     mqtt_cfg = cfg.get("mqtt", {})
     disp_cfg = cfg.get("display", {})
+    prof_cfg = cfg.get("profiling", {})
+    stream_cfg = cfg.get("stream", {})
 
     # 2. Xử lý nguồn video đầu vào (Webcam USB / Stream LAN / Video mô phỏng)
     source_type = cam_cfg.get("type", "webcam").lower()
@@ -88,9 +92,11 @@ def main():
         confidence_threshold=color_cfg.get("confidence_threshold", 0.70)
     )
 
+    detect_interval = max(1, int(model_cfg.get("detect_interval", 1)))
+    max_disappeared_detects = max(2, math.ceil(counter_cfg.get("max_disappeared_frames", 10) / detect_interval))
     tracker = CentroidTracker(
-        max_disappeared=counter_cfg.get("max_disappeared_frames", 10),
-        max_distance=60
+        max_disappeared=max_disappeared_detects,
+        max_distance=counter_cfg.get("max_track_distance", 60)
     )
 
     counter = LineCounter(
@@ -127,7 +133,13 @@ def main():
 
 
     # Khởi động web streamer cho phép xem qua trình duyệt khi dùng SSH
-    stream_buffer = start_stream_server(host="0.0.0.0", port=8080)
+    stream_enabled = stream_cfg.get("enabled", True)
+    stream_port = int(stream_cfg.get("port", 8080))
+    stream_max_fps = float(stream_cfg.get("max_fps", 10))
+    stream_jpeg_quality = int(stream_cfg.get("jpeg_quality", 70))
+    stream_min_interval = (1.0 / stream_max_fps) if stream_max_fps > 0 else 0.0
+    last_stream_time = 0.0
+    stream_buffer = start_stream_server(host="0.0.0.0", port=stream_port) if stream_enabled else None
     # Đăng ký bắt tín hiệu ngắt an toàn (Ctrl+C)
     running = True
 
@@ -141,20 +153,23 @@ def main():
     print("\n[Main] Hệ thống bắt đầu vận hành! Nhấn 'q' để dừng, 'r' để reset, 'SPACE' để tạm dừng.")
     heartbeat_interval = mqtt_cfg.get("heartbeat_interval", 2.0)
     last_heartbeat_time = time.time()
-    # Chặn giá trị 0 hoặc âm trong config để không gây lỗi chia cho 0 ở vòng lặp chính
-    detect_interval = max(1, int(model_cfg.get("detect_interval", 1)))
 
     frame_count = 0
+    frame_idx = 0
     fps_start_time = time.time()
     current_fps = 0.0
     paused = False
     # Giữ nguyên kết quả của lần suy luận gần nhất để dùng lại ở các frame bỏ qua detect
     raw_detections = []
     detections = []
-    box_color_map = {}
+    object_colors = {}
 
     show_window = disp_cfg.get("show_window", False)
     window_name = disp_cfg.get("window_name", "Edge AI Bottle Cap Counter")
+    profiler = StageProfiler(
+        enabled=prof_cfg.get("enabled", False),
+        report_every=prof_cfg.get("report_every", 150)
+    )
 
     # Tự động chuyển sang Headless mode nếu đang chạy qua SSH hoặc không có màn hình X11/Wayland
     if show_window and sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
@@ -164,57 +179,72 @@ def main():
     try:
         while running:
             if not paused:
+                profiler.begin_frame()
                 # Bước 1: Đọc frame từ nguồn
                 ret, frame = camera.read_frame()
                 if not ret or frame is None:
                     time.sleep(0.01)
                     continue
+                profiler.mark("read")
 
                 frame_count += 1
+                frame_idx += 1
                 if frame_count % 10 == 0:
                     elapsed = time.time() - fps_start_time
                     current_fps = 10.0 / elapsed if elapsed > 0 else 0.0
                     fps_start_time = time.time()
 
                 # Bước 2: Suy luận nhận diện AI (chạy theo chu kỳ detect_interval để tối ưu FPS)
-                # Tính từ frame đầu tiên (frame_count bắt đầu từ 1) nên frame 1, 1+N, 1+2N... được suy luận.
-                # Không thêm điều kiện "or not raw_detections": khi băng tải trống, danh sách box luôn
-                # rỗng nên điều kiện đó sẽ luôn đúng và detect_interval bị vô hiệu hóa đúng lúc rảnh nhất.
                 is_detect_frame = (frame_count - 1) % detect_interval == 0
                 if is_detect_frame:
                     raw_detections = detector.detect(frame)
+                    if detector.last_timings:
+                        for k_t, v_t in detector.last_timings.items():
+                            profiler.add(k_t, v_t)
+                    else:
+                        profiler.mark("detect")
 
-                    # Bước 2b: Phân loại màu sắc cho từng nắp chai.
-                    # Chỉ tính lại ở frame có suy luận: các frame bỏ qua dùng đúng box cũ nên
-                    # kết quả màu cũng không đổi, tính lại chỉ tốn thêm thời gian vô ích.
+                    # Bước 2b: Phân loại màu sắc cho từng nắp chai (chỉ ở frame detect)
+                    t_c0 = time.perf_counter()
                     detections = []
-                    box_color_map = {}
                     for box in raw_detections:
                         c_name, c_conf = color_analyzer.classify_color(frame, box)
                         detections.append(list(box) + [c_name, c_conf])
-                        cx = int((box[0] + box[2]) / 2)
-                        cy = int((box[1] + box[3]) / 2)
-                        box_color_map[(cx, cy)] = (c_name, c_conf)
+                    profiler.add("color", (time.perf_counter() - t_c0) * 1000.0)
 
-                # Bước 3: Cập nhật thuật toán Centroid Tracking
-                tracked_objects = tracker.update(detections)
+                    # Reset mốc profiler trước tracking
+                    profiler._last_mark = time.perf_counter()
 
-                # Ánh xạ màu sắc cho từng ID vật thể
-                object_colors = {}
-                for obj_id, (cx, cy) in tracked_objects.items():
-                    best_match = ("unknown", 0.0)
-                    min_d = 999
-                    for (bcx, bcy), c_info in box_color_map.items():
-                        d = ((bcx - cx)**2 + (bcy - cy)**2)**0.5
-                        if d < min_d and d < 40:
-                            min_d = d
-                            best_match = c_info
-                    object_colors[obj_id] = best_match
+                    # Bước 3: Cập nhật tracker với frame_idx thực tế
+                    tracked_objects = tracker.update(detections, frame_idx)
 
-                # Bước 4: Kiểm tra logic cắt vạch ảo và thống kê số lượng theo màu
-                total_caps, counts_by_color, just_counted = counter.update(
-                    tracked_objects, tracker, object_colors
-                )
+                    # Ánh xạ màu sắc trực tiếp qua det_index, cache cho các frame bỏ qua detect
+                    new_colors = {}
+                    for obj_id in tracked_objects:
+                        det_idx = tracker.get_det_index(obj_id)
+                        if det_idx is not None and det_idx < len(detections):
+                            det = detections[det_idx]
+                            new_colors[obj_id] = (det[6], det[7])
+                        elif obj_id in object_colors:
+                            new_colors[obj_id] = object_colors[obj_id]
+                        else:
+                            new_colors[obj_id] = ("unknown", 0.0)
+                    object_colors = new_colors
+                    profiler.mark("track")
+
+                    # Bước 4: Kiểm tra logic cắt vạch ảo và thống kê số lượng theo màu
+                    total_caps, counts_by_color, just_counted = counter.update(
+                        tracked_objects, tracker, object_colors
+                    )
+                    profiler.mark("count")
+                else:
+                    # Frame bỏ qua detect: dự đoán vị trí để vẽ mượt, không gọi counter.update
+                    tracked_objects = tracker.predict(frame_idx)
+                    profiler.mark("track")
+                    total_caps = counter.total_caps
+                    counts_by_color = counter.counts_by_color
+                    just_counted = False
+                    profiler.mark("count")
 
                 # Bước 5: Truyền thông MQTT
                 now = time.time()
@@ -230,32 +260,42 @@ def main():
                             counts_by_color=counts_by_color
                         )
                         last_heartbeat_time = now
+                profiler.mark("mqtt")
 
-                # Bước 6: Hiển thị trực quan (Vẽ OSD, Bounding Box và Stream qua Web)
-                is_mqtt_online = mqtt_publisher.is_connected if mqtt_publisher else False
-                
-                # Luôn vẽ đầy đủ Bounding Box, màu sắc, vạch đếm và OSD
-                annotated_frame = visualizer.render(
-                    frame, detections, tracked_objects, total_caps,
-                    current_fps, counts_by_color=counts_by_color,
-                    source_type=source_type.upper(),
-                    just_counted=just_counted, mqtt_connected=is_mqtt_online,
-                    object_colors=object_colors
+                # Bước 6: Hiển thị trực quan (chỉ render/encode khi có client xem stream hoặc bật cửa sổ)
+                need_stream = (
+                    stream_buffer is not None
+                    and stream_buffer.clients > 0
+                    and (now - last_stream_time >= stream_min_interval)
                 )
+                if show_window or need_stream:
+                    is_mqtt_online = mqtt_publisher.is_connected if mqtt_publisher else False
+                    annotated_frame = visualizer.render(
+                        frame, detections, tracked_objects, total_caps,
+                        current_fps, counts_by_color=counts_by_color,
+                        source_type=source_type.upper(),
+                        just_counted=just_counted, mqtt_connected=is_mqtt_online,
+                        object_colors=object_colors
+                    )
+                    profiler.mark("render")
 
-                # Nén ảnh JPEG (chất lượng 70% để tối ưu độ trễ truyền qua Wi-Fi)
-                ret_enc, jpeg_data = cv2.imencode('.jpg', annotated_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
-                if ret_enc:
-                    stream_buffer.update(jpeg_data.tobytes())
+                    if need_stream:
+                        ret_enc, jpeg_data = cv2.imencode(
+                            '.jpg', annotated_frame, [int(cv2.IMWRITE_JPEG_QUALITY), stream_jpeg_quality]
+                        )
+                        if ret_enc:
+                            stream_buffer.update(jpeg_data.tobytes())
+                            last_stream_time = now
+                        profiler.mark("encode")
 
-                # Nếu có màn hình desktop cục bộ thì hiển thị cửa sổ OpenCV
-                if show_window:
-                    cv2.imshow(window_name, annotated_frame)
-                else:
+                    if show_window:
+                        cv2.imshow(window_name, annotated_frame)
+                if not show_window:
                     # Chế độ Headless: in log tóm tắt ra console mỗi 15 frame
                     if frame_count % 15 == 0:
                         summary = " ".join([f"{k.upper()}:{v}" for k, v in counts_by_color.items() if v > 0])
                         print(f"[STATUS] Count: {total_caps} ({summary}) | FPS: {current_fps:.1f} | Detections: {len(detections)}")
+                profiler.end_frame()
             if show_window:
                 key = cv2.waitKey(20 if not paused else 50) & 0xFF
                 if key == ord('q'):
