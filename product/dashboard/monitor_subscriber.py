@@ -35,11 +35,22 @@ def on_message(client, userdata, msg):
         device_id = data.get("device_id", "unknown")
         timestamp = data.get("timestamp", int(time.time()))
         total_caps = data.get("total_caps", 0)
+        counts_by_class = data.get("counts_by_class", {})
         counts_by_color = data.get("counts_by_color", {})
         fps = data.get("fps", 0.0)
         status = data.get("status", "unknown")
 
         time_str = datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
+
+        # Chuỗi tóm tắt theo loại vật thể
+        class_str = ""
+        if counts_by_class:
+            cls_parts = []
+            for k, v in counts_by_class.items():
+                short_k = "CAP" if k in ("bottle_cap", "cap") else ("PEN" if k in ("pen_cap", "pen") else k.upper())
+                cls_parts.append(f"{short_k}:{v}")
+            if cls_parts:
+                class_str = " [" + " ".join(cls_parts) + "]"
 
         # Chuỗi tóm tắt màu sắc
         color_str = ""
@@ -49,15 +60,15 @@ def on_message(client, userdata, msg):
                 color_str = " | " + " ".join(color_parts)
 
         # In bảng giám sát dòng thời gian thực
-        print(f"[{time_str}] Device: {device_id:<18} | COUNT: {total_caps:>3} nắp{color_str:<25} | FPS: {fps:>4.1f} | Status: {status}")
+        print(f"[{time_str}] Device: {device_id:<18} | COUNT: {total_caps:>3}{class_str}{color_str:<25} | FPS: {fps:>4.1f} | Status: {status}")
 
         # Ghi vào file CSV đối soát
         file_exists = os.path.exists(CSV_FILE)
         with open(CSV_FILE, mode="a", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             if not file_exists:
-                writer.writerow(["time", "device_id", "total_caps", "color_breakdown", "fps", "status"])
-            writer.writerow([time_str, device_id, total_caps, json.dumps(counts_by_color), fps, status])
+                writer.writerow(["time", "device_id", "total_caps", "class_breakdown", "color_breakdown", "fps", "status"])
+            writer.writerow([time_str, device_id, total_caps, json.dumps(counts_by_class), json.dumps(counts_by_color), fps, status])
 
     except Exception as e:
         print(f"[MONITOR Error] Lỗi giải mã gói tin: {e}")

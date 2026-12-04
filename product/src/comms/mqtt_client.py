@@ -54,7 +54,7 @@ class MqttPublisher:
             print(f"[MQTT Error] Không thể kết nối tới Broker {self.broker}: {e}")
             return False
 
-    def publish_count(self, total_caps, fps, status="running", counts_by_color=None):
+    def publish_count(self, total_caps, fps, status="running", counts_by_color=None, counts_by_class=None):
         """
         Đóng gói và gửi gói tin JSON kết quả đếm lên Topic MQTT.
         """
@@ -62,6 +62,7 @@ class MqttPublisher:
             "device_id": self.device_id,
             "timestamp": int(time.time()),
             "total_caps": int(total_caps),
+            "counts_by_class": counts_by_class if counts_by_class else {},
             "counts_by_color": counts_by_color if counts_by_color else {},
             "fps": round(float(fps), 1),
             "status": status

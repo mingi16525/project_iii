@@ -43,9 +43,21 @@ class Visualizer:
             return self.box_colors[main_col]
         return (0, 165, 255)
 
+    def _short_label(self, cls_id, class_labels):
+        if class_labels and 0 <= cls_id < len(class_labels):
+            raw = str(class_labels[cls_id]).lower()
+        else:
+            raw = "bottle_cap" if cls_id == 0 else ("pen_cap" if cls_id == 1 else f"cls_{cls_id}")
+        if raw in ("bottle_cap", "cap"):
+            return "CAP"
+        if raw in ("pen_cap", "pen"):
+            return "PEN"
+        return raw.upper()
+
     def render(self, frame, detections, tracked_objects, total_caps, fps,
                counts_by_color=None, source_type="WEBCAM", just_counted=False,
-               mqtt_connected=False, object_colors=None):
+               mqtt_connected=False, object_colors=None,
+               counts_by_class=None, class_labels=None):
         annotated = frame.copy()
         h, w = annotated.shape[:2]
 
@@ -76,19 +88,23 @@ class Visualizer:
         cv2.putText(annotated, f"COUNTING LINE (Y={self.line_y})", (15, self.line_y - 8),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, line_color, 1, cv2.LINE_AA)
 
-        # 3. Vẽ Bounding Boxes nắp chai kèm nhãn màu
+        # 3. Vẽ Bounding Boxes vật thể kèm nhãn loại & màu
         for box in detections:
             x1, y1, x2, y2 = [int(v) for v in box[:4]]
-            color_label = box[6] if len(box) > 6 else "cap"
+            cls_id = int(box[5]) if len(box) > 5 else 0
+            short_cls = self._short_label(cls_id, class_labels)
+            color_label = box[6] if len(box) > 6 else "n/a"
             color_conf = box[7] if len(box) > 7 else 0.0
 
             draw_color = self.get_color_bgr(color_label)
             cv2.rectangle(annotated, (x1, y1), (x2, y2), draw_color, 2)
 
             if color_label == "unknown":
-                tag = "UNKNOWN COLOR"
+                tag = f"{short_cls} | UNKNOWN"
+            elif color_label in ("n/a", "cap"):
+                tag = short_cls
             else:
-                tag = f"{str(color_label).upper()} {int(color_conf * 100)}%"
+                tag = f"{short_cls} | {str(color_label).upper()} {int(color_conf * 100)}%"
 
             (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
             cv2.rectangle(annotated, (x1, max(15, y1 - 18)), (x1 + tw + 4, max(15, y1)), (20, 20, 20), -1)
@@ -107,8 +123,9 @@ class Visualizer:
                         cv2.FONT_HERSHEY_SIMPLEX, 0.45, draw_color, 2, cv2.LINE_AA)
 
         # 5. Bảng OSD chính (Góc trên bên trái)
-        cv2.rectangle(annotated, (10, 10), (250, 115), (20, 20, 20), -1)
-        cv2.rectangle(annotated, (10, 10), (250, 115), (80, 80, 80), 1)
+        osd_h = 138 if counts_by_class else 115
+        cv2.rectangle(annotated, (10, 10), (265, osd_h), (20, 20, 20), -1)
+        cv2.rectangle(annotated, (10, 10), (265, osd_h), (80, 80, 80), 1)
 
         cv2.putText(annotated, f"TOTAL: {total_caps}", (20, 42),
                     cv2.FONT_HERSHEY_DUPLEX, 1.0, (0, 255, 255), 2, cv2.LINE_AA)
@@ -119,6 +136,14 @@ class Visualizer:
         mqtt_color = (0, 255, 0) if mqtt_connected else (0, 0, 255)
         cv2.putText(annotated, mqtt_text, (20, 98),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.48, mqtt_color, 1, cv2.LINE_AA)
+
+        if counts_by_class:
+            cls_parts = []
+            for idx_lbl, (k_cls, v_cls) in enumerate(counts_by_class.items()):
+                short_name = "CAP" if k_cls in ("bottle_cap", "cap") else ("PEN" if k_cls in ("pen_cap", "pen") else k_cls.upper())
+                cls_parts.append(f"{short_name}:{v_cls}")
+            cv2.putText(annotated, " | ".join(cls_parts), (20, 124),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 220, 100), 1, cv2.LINE_AA)
 
         # 6. Bảng thống kê phân loại màu (Góc trên bên phải)
         if counts_by_color:

@@ -10,7 +10,7 @@ import numpy as np
 
 class CentroidTracker:
     def __init__(self, max_disappeared=5, max_distance=60, velocity_alpha=0.6,
-                 gate_speed_factor=1.0, max_gate=220):
+                 gate_speed_factor=1.0, max_gate=220, match_by_class=True):
         self.next_object_id = 1
         self.objects = OrderedDict()        # object_id -> (int cx, int cy)
         self.tracks = OrderedDict()         # object_id -> dict trạng thái chi tiết
@@ -20,13 +20,14 @@ class CentroidTracker:
         self.velocity_alpha = float(velocity_alpha)
         self.gate_speed_factor = float(gate_speed_factor)
         self.max_gate = float(max_gate)
+        self.match_by_class = bool(match_by_class)
 
         # Vận tốc băng chuyền chung (px/frame camera), ước lượng EMA từ các track có hits >= 2
         self.prior_vel = np.array([0.0, 0.0], dtype=float)
         self._has_prior = False
         self._auto_frame_idx = 0
 
-    def register(self, centroid, frame_idx=0, det_index=None):
+    def register(self, centroid, frame_idx=0, det_index=None, cls_id=0):
         """Đăng ký vật thể mới với vận tốc khởi tạo bằng prior_vel."""
         cx, cy = float(centroid[0]), float(centroid[1])
         pos = np.array([cx, cy], dtype=float)
@@ -46,6 +47,7 @@ class CentroidTracker:
             "disappeared": 0,
             "hits": 1,
             "det_index": det_index,
+            "cls_id": int(cls_id),
         }
         return obj_id
 
@@ -88,13 +90,15 @@ class CentroidTracker:
             return self.objects
 
         input_centroids = np.zeros((len(rects), 2), dtype=float)
+        input_cls = []
         for i, box in enumerate(rects):
             x1, y1, x2, y2 = box[:4]
             input_centroids[i] = ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
+            input_cls.append(int(box[5]) if len(box) >= 6 else 0)
 
         if len(self.tracks) == 0:
             for i in range(len(input_centroids)):
-                self.register(input_centroids[i], frame_idx=frame_idx, det_index=i)
+                self.register(input_centroids[i], frame_idx=frame_idx, det_index=i, cls_id=input_cls[i])
             return self.objects
 
         object_ids = list(self.tracks.keys())
@@ -113,6 +117,14 @@ class CentroidTracker:
 
         # Ma trận khoảng cách Euclidean giữa vị trí dự đoán và tâm detection mới
         D = np.linalg.norm(preds[:, np.newaxis, :] - input_centroids[np.newaxis, :, :], axis=2)
+
+        # Ngăn ghép nhầm khác loại vật thể khi bật match_by_class
+        if self.match_by_class:
+            for r, obj_id in enumerate(object_ids):
+                tr_cls = self.tracks[obj_id]["cls_id"]
+                for c, det_cls in enumerate(input_cls):
+                    if tr_cls != det_cls:
+                        D[r, c] = 1e6
 
         # Gán tham lam theo cặp có khoảng cách nhỏ nhất tăng dần
         flat_indices = np.argsort(D, axis=None)
@@ -144,6 +156,7 @@ class CentroidTracker:
             tr["hits"] += 1
             tr["disappeared"] = 0
             tr["det_index"] = col
+            tr["cls_id"] = input_cls[col]
 
             if tr["hits"] >= 2:
                 self._update_prior_vel(tr["vel"])
@@ -172,7 +185,7 @@ class CentroidTracker:
                 self.deregister(obj_id)
 
         for col in unused_cols:
-            self.register(input_centroids[col], frame_idx=frame_idx, det_index=col)
+            self.register(input_centroids[col], frame_idx=frame_idx, det_index=col, cls_id=input_cls[col])
 
         return self.objects
 
@@ -198,3 +211,8 @@ class CentroidTracker:
         """Lấy chỉ số detection khớp gần nhất của vật thể (hoặc None nếu đang coast)."""
         tr = self.tracks.get(object_id)
         return tr["det_index"] if tr is not None else None
+
+    def get_class(self, object_id):
+        """Lấy class ID của vật thể (mặc định 0 nếu không tìm thấy)."""
+        tr = self.tracks.get(object_id)
+        return tr["cls_id"] if tr is not None else 0

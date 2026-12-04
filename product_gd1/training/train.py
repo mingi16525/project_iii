@@ -12,7 +12,7 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATASET_YAML = os.path.join(os.path.dirname(__file__), "dataset", "data.yaml")
 BASE_MODEL = "yolov8n.pt"
 EPOCHS = 40
-IMG_SIZE = 320
+IMG_SIZE = 224
 BATCH_SIZE = 16
 
 
