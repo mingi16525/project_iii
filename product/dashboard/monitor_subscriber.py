@@ -47,7 +47,7 @@ def on_message(client, userdata, msg):
         if counts_by_class:
             cls_parts = []
             for k, v in counts_by_class.items():
-                short_k = "CAP" if k in ("bottle_cap", "cap") else ("PEN" if k in ("pen_cap", "pen") else k.upper())
+                short_k = "BOTTLE" if k in ("bottle_cap", "cap") else ("PEN" if k in ("pen_cap", "pen") else k.upper())
                 cls_parts.append(f"{short_k}:{v}")
             if cls_parts:
                 class_str = " [" + " ".join(cls_parts) + "]"

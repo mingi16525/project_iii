@@ -49,10 +49,15 @@ class Visualizer:
         else:
             raw = "bottle_cap" if cls_id == 0 else ("pen_cap" if cls_id == 1 else f"cls_{cls_id}")
         if raw in ("bottle_cap", "cap"):
-            return "CAP"
+            return "BOTTLE"
         if raw in ("pen_cap", "pen"):
             return "PEN"
         return raw.upper()
+
+    def _put_text(self, img, text, org, font, scale, color, thickness=1):
+        """Vẽ chữ có viền đen mảnh để đọc rõ trên nền camera mà không cần hộp nền đặc."""
+        cv2.putText(img, text, org, font, scale, (0, 0, 0), thickness + 2, cv2.LINE_AA)
+        cv2.putText(img, text, org, font, scale, color, thickness, cv2.LINE_AA)
 
     def render(self, frame, detections, tracked_objects, total_caps, fps,
                counts_by_color=None, source_type="WEBCAM", just_counted=False,
@@ -106,10 +111,8 @@ class Visualizer:
             else:
                 tag = f"{short_cls} | {str(color_label).upper()} {int(color_conf * 100)}%"
 
-            (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-            cv2.rectangle(annotated, (x1, max(15, y1 - 18)), (x1 + tw + 4, max(15, y1)), (20, 20, 20), -1)
-            cv2.putText(annotated, tag, (x1 + 2, max(15, y1 - 4)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, draw_color, 1, cv2.LINE_AA)
+            self._put_text(annotated, tag, (x1 + 2, max(15, y1 - 4)),
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.45, draw_color, 1)
 
         # 4. Vẽ tâm vật thể và ID theo dõi
         for obj_id, centroid in tracked_objects.items():
@@ -122,30 +125,29 @@ class Visualizer:
             cv2.putText(annotated, f"ID:{obj_id}", (cx + 8, cy - 8),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.45, draw_color, 2, cv2.LINE_AA)
 
-        # 5. Bảng OSD chính (Góc trên bên trái)
+        # 5. Bảng OSD chính (Góc trên bên trái, trong suốt không nền đen)
         osd_h = 138 if counts_by_class else 115
-        cv2.rectangle(annotated, (10, 10), (265, osd_h), (20, 20, 20), -1)
-        cv2.rectangle(annotated, (10, 10), (265, osd_h), (80, 80, 80), 1)
+        cv2.rectangle(annotated, (10, 10), (280, osd_h), (80, 80, 80), 1)
 
-        cv2.putText(annotated, f"TOTAL: {total_caps}", (20, 42),
-                    cv2.FONT_HERSHEY_DUPLEX, 1.0, (0, 255, 255), 2, cv2.LINE_AA)
-        cv2.putText(annotated, f"FPS: {fps:.1f} | SRC: {source_type}", (20, 72),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1, cv2.LINE_AA)
+        self._put_text(annotated, f"TOTAL: {total_caps}", (20, 42),
+                       cv2.FONT_HERSHEY_DUPLEX, 1.0, (0, 255, 255), 2)
+        self._put_text(annotated, f"FPS: {fps:.1f} | SRC: {source_type}", (20, 72),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
 
         mqtt_text = "MQTT: ONLINE" if mqtt_connected else "MQTT: OFFLINE"
         mqtt_color = (0, 255, 0) if mqtt_connected else (0, 0, 255)
-        cv2.putText(annotated, mqtt_text, (20, 98),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.48, mqtt_color, 1, cv2.LINE_AA)
+        self._put_text(annotated, mqtt_text, (20, 98),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.48, mqtt_color, 1)
 
         if counts_by_class:
             cls_parts = []
-            for idx_lbl, (k_cls, v_cls) in enumerate(counts_by_class.items()):
-                short_name = "CAP" if k_cls in ("bottle_cap", "cap") else ("PEN" if k_cls in ("pen_cap", "pen") else k_cls.upper())
+            for k_cls, v_cls in counts_by_class.items():
+                short_name = "BOTTLE" if k_cls in ("bottle_cap", "cap") else ("PEN" if k_cls in ("pen_cap", "pen") else k_cls.upper())
                 cls_parts.append(f"{short_name}:{v_cls}")
-            cv2.putText(annotated, " | ".join(cls_parts), (20, 124),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 220, 100), 1, cv2.LINE_AA)
+            self._put_text(annotated, " | ".join(cls_parts), (20, 124),
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 220, 100), 1)
 
-        # 6. Bảng thống kê phân loại màu (Góc trên bên phải)
+        # 6. Bảng thống kê phân loại màu (Góc trên bên phải, trong suốt không nền đen)
         if counts_by_color:
             base_colors = ["red", "orange", "yellow", "green", "cyan", "blue",
                            "purple", "pink", "brown", "white", "gray", "black",
@@ -162,11 +164,10 @@ class Visualizer:
                 display_colors = display_colors[:14]
             panel_h = 42 + len(display_colors) * 20
             panel_x = w - panel_w - 10
-            cv2.rectangle(annotated, (panel_x, 10), (w - 10, 10 + panel_h), (20, 20, 20), -1)
             cv2.rectangle(annotated, (panel_x, 10), (w - 10, 10 + panel_h), (80, 80, 80), 1)
 
-            cv2.putText(annotated, "COLOR STATS (HSV/AI)", (panel_x + 10, 30),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
+            self._put_text(annotated, "COLOR STATS (HSV/AI)", (panel_x + 10, 30),
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1)
             cv2.line(annotated, (panel_x + 10, 36), (w - 20, 36), (100, 100, 100), 1)
 
             y_offset = 55
@@ -174,8 +175,8 @@ class Visualizer:
                 cnt = counts_by_color.get(c, 0)
                 col = self.get_color_bgr(c)
                 name_display = "UNKNOWN" if c == "unknown" else c.upper()
-                cv2.putText(annotated, f"{name_display:<10}: {cnt:>2}", (panel_x + 12, y_offset),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.46, col, 1, cv2.LINE_AA)
+                self._put_text(annotated, f"{name_display:<10}: {cnt:>2}", (panel_x + 12, y_offset),
+                               cv2.FONT_HERSHEY_SIMPLEX, 0.46, col, 1)
                 y_offset += 20
 
         return annotated

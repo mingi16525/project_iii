@@ -9,8 +9,16 @@ import sys
 import math
 import time
 import signal
+import argparse
 import yaml
 import cv2
+
+if sys.platform.startswith("win"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
 
 # Import các module lõi từ package src
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -35,13 +43,20 @@ def load_config(config_path="config/config.yaml"):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Edge AI Counter (ver-1.1: bottle_cap & pen_cap)")
+    parser.add_argument("--config", default="config/config.yaml", help="Đường dẫn file cấu hình YAML")
+    parser.add_argument("--source", default=None, help="Ghi đè nguồn video: index webcam (0, 1), URL stream, hoặc file video")
+    parser.add_argument("--show", action="store_true", help="Bật cửa sổ hiển thị OpenCV trực tiếp (dùng khi test trên PC)")
+    parser.add_argument("--no-mqtt", action="store_true", help="Tắt kết nối MQTT khi chạy thử độc lập")
+    args = parser.parse_args()
+
     print("=" * 65)
-    print("  EDGE AI BOTTLE CAP COUNTER - PROJECT III (LAB & EDGE DEMO)")
-    print("  Phân loại & Đếm nắp chai theo màu sắc (>=70%) & Unknown Color")
+    print("  EDGE AI BOTTLE CAP & PEN CAP COUNTER - PROJECT III (ver-1.1)")
+    print("  Phân loại 2 đối tượng & màu sắc (>=70%) + Unknown Color")
     print("=" * 65)
 
     # 1. Đọc cấu hình
-    cfg = load_config()
+    cfg = load_config(args.config)
 
     dev_cfg = cfg.get("device", {})
     cam_cfg = cfg.get("camera", {})
@@ -55,7 +70,24 @@ def main():
 
     # 2. Xử lý nguồn video đầu vào (Webcam USB / Stream LAN / Video mô phỏng)
     source_type = cam_cfg.get("type", "webcam").lower()
+    camera_index = cam_cfg.get("index", 0)
+    stream_url = cam_cfg.get("stream_url", "")
     video_file = cam_cfg.get("video_file", "simulation/conveyor_simulation.mp4")
+
+    if args.source is not None:
+        src_val = str(args.source).strip()
+        if src_val.startswith(("http://", "https://", "rtsp://")):
+            source_type = "stream"
+            stream_url = src_val
+        elif src_val.isdigit():
+            source_type = "webcam"
+            camera_index = int(src_val)
+        elif src_val.startswith("/dev/video"):
+            source_type = "webcam"
+            camera_index = src_val
+        else:
+            source_type = "video"
+            video_file = src_val
 
     if source_type == "video" and not os.path.exists(video_file):
         print(f"[Notice] Chưa có file video '{video_file}', tự động sinh video mô phỏng...")
@@ -67,9 +99,9 @@ def main():
 
     camera = CameraReader(
         source_type=source_type,
-        camera_index=cam_cfg.get("index", 0),
+        camera_index=camera_index,
         video_path=video_file,
-        stream_url=cam_cfg.get("stream_url", ""),
+        stream_url=stream_url,
         width=cam_cfg.get("width", 640),
         height=cam_cfg.get("height", 480),
         fps=cam_cfg.get("fps", 15),
@@ -118,7 +150,7 @@ def main():
 
     # 3. Khởi tạo MQTT Publisher
     mqtt_publisher = None
-    if mqtt_cfg.get("enabled", True):
+    if mqtt_cfg.get("enabled", True) and not args.no_mqtt:
         mqtt_publisher = MqttPublisher(
             device_id=dev_cfg.get("id", "arduino_lab_node"),
             broker=mqtt_cfg.get("broker", "localhost"),
@@ -169,7 +201,7 @@ def main():
     detections = []
     object_colors = {}
 
-    show_window = disp_cfg.get("show_window", False)
+    show_window = True if args.show else disp_cfg.get("show_window", False)
     window_name = disp_cfg.get("window_name", "Edge AI Bottle Cap Counter")
     profiler = StageProfiler(
         enabled=prof_cfg.get("enabled", False),
@@ -308,7 +340,7 @@ def main():
                     # Chế độ Headless: in log tóm tắt ra console mỗi 15 frame
                     if frame_count % 15 == 0:
                         cls_summary = " ".join([
-                            f"{('CAP' if k in ('bottle_cap', 'cap') else ('PEN' if k in ('pen_cap', 'pen') else k.upper()))}:{v}"
+                            f"{('BOTTLE' if k in ('bottle_cap', 'cap') else ('PEN' if k in ('pen_cap', 'pen') else k.upper()))}:{v}"
                             for k, v in counter.counts_by_class.items()
                         ])
                         summary = " ".join([f"{k.upper()}:{v}" for k, v in counts_by_color.items() if v > 0])
