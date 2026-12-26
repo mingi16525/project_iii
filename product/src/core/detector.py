@@ -172,19 +172,24 @@ class ObjectDetector:
 
         boxes_list = []
         confidences = []
+        class_ids = []
 
         if len(predictions.shape) == 2 and len(predictions) > 0:
             # Tối ưu hóa Vectorized: Lọc nhanh bằng NumPy thay vì vòng lặp Python 2100 lần
             if predictions.shape[1] > 5:
-                scores = np.max(predictions[:, 4:], axis=1)
+                cls_scores = predictions[:, 4:]
+                cls_ids_all = np.argmax(cls_scores, axis=1)
+                scores = np.max(cls_scores, axis=1)
             else:
                 scores = predictions[:, 4]
+                cls_ids_all = np.zeros(len(predictions), dtype=int)
 
             mask = scores >= self.confidence_threshold
             filtered_preds = predictions[mask]
             filtered_scores = scores[mask]
+            filtered_cls = cls_ids_all[mask]
 
-            for row, score in zip(filtered_preds, filtered_scores):
+            for row, score, cls_id in zip(filtered_preds, filtered_scores, filtered_cls):
                 cx, cy, w, h = row[:4]
                 x1 = int((cx - w / 2) / scale_x)
                 y1 = int((cy - h / 2) / scale_y)
@@ -192,13 +197,17 @@ class ObjectDetector:
                 bh = int(h / scale_y)
                 boxes_list.append([x1, y1, bw, bh])
                 confidences.append(float(score))
+                class_ids.append(int(cls_id))
 
         indices = cv2.dnn.NMSBoxes(boxes_list, confidences, self.confidence_threshold, self.iou_threshold)
         results = []
         if len(indices) > 0:
             for idx in np.array(indices).flatten():
                 x1, y1, bw, bh = boxes_list[idx]
-                results.append([max(0, x1), max(0, y1), min(orig_w, x1 + bw), min(orig_h, y1 + bh), confidences[idx], 0])
+                results.append([
+                    max(0, x1), max(0, y1), min(orig_w, x1 + bw), min(orig_h, y1 + bh),
+                    confidences[idx], class_ids[idx]
+                ])
         return results
 
     def _heuristic_mock_detect(self, frame):
@@ -218,10 +227,13 @@ class ObjectDetector:
                 if perimeter == 0:
                     continue
                 circularity = 4 * np.pi * (area / (perimeter * perimeter))
-                if circularity > 0.38:
-                    x, y, w, h = cv2.boundingRect(cnt)
-                    aspect = float(w) / h
-                    if 0.65 <= aspect <= 1.45:
-                        results.append([x, y, x + w, y + h, 0.90, 0])
+                x, y, w, h = cv2.boundingRect(cnt)
+                aspect = float(w) / h if h > 0 else 0.0
+                if circularity > 0.38 and 0.65 <= aspect <= 1.45:
+                    # Hình tròn: nắp chai (bottle_cap = 0)
+                    results.append([x, y, x + w, y + h, 0.90, 0])
+                elif circularity > 0.30 and (aspect >= 1.6 or aspect <= 0.62) and w >= 16 and h >= 16 and max(w, h) <= 140:
+                    # Hình chữ nhật thuôn: nắp bút (pen_cap = 1)
+                    results.append([x, y, x + w, y + h, 0.88, 1])
 
         return results

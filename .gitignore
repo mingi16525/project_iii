@@ -46,3 +46,16 @@ desktop.ini
 # YOLO dataset caches
 *.cache
 
+# Personal notes, reports, experiment images & logs
+/ttcn.txt
+/bao_cao_latex/
+/Img/
+/log
+counter_records.csv
+*.mp4
+
+# YOLO training/validation run outputs
+/runs/
+/product_gd1/runs/
+/product_gd1/training/runs/
+

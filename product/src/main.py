@@ -9,8 +9,16 @@ import sys
 import math
 import time
 import signal
+import argparse
 import yaml
 import cv2
+
+if sys.platform.startswith("win"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
 
 # Import các module lõi từ package src
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -35,13 +43,20 @@ def load_config(config_path="config/config.yaml"):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Edge AI Counter (ver-1.1: bottle_cap & pen_cap)")
+    parser.add_argument("--config", default="config/config.yaml", help="Đường dẫn file cấu hình YAML")
+    parser.add_argument("--source", default=None, help="Ghi đè nguồn video: index webcam (0, 1), URL stream, hoặc file video")
+    parser.add_argument("--show", action="store_true", help="Bật cửa sổ hiển thị OpenCV trực tiếp (dùng khi test trên PC)")
+    parser.add_argument("--no-mqtt", action="store_true", help="Tắt kết nối MQTT khi chạy thử độc lập")
+    args = parser.parse_args()
+
     print("=" * 65)
-    print("  EDGE AI BOTTLE CAP COUNTER - PROJECT III (LAB & EDGE DEMO)")
-    print("  Phân loại & Đếm nắp chai theo màu sắc (>=70%) & Unknown Color")
+    print("  EDGE AI BOTTLE CAP & PEN CAP COUNTER - PROJECT III (ver-1.1)")
+    print("  Phân loại 2 đối tượng & màu sắc (>=70%) + Unknown Color")
     print("=" * 65)
 
     # 1. Đọc cấu hình
-    cfg = load_config()
+    cfg = load_config(args.config)
 
     dev_cfg = cfg.get("device", {})
     cam_cfg = cfg.get("camera", {})
@@ -55,7 +70,24 @@ def main():
 
     # 2. Xử lý nguồn video đầu vào (Webcam USB / Stream LAN / Video mô phỏng)
     source_type = cam_cfg.get("type", "webcam").lower()
+    camera_index = cam_cfg.get("index", 0)
+    stream_url = cam_cfg.get("stream_url", "")
     video_file = cam_cfg.get("video_file", "simulation/conveyor_simulation.mp4")
+
+    if args.source is not None:
+        src_val = str(args.source).strip()
+        if src_val.startswith(("http://", "https://", "rtsp://")):
+            source_type = "stream"
+            stream_url = src_val
+        elif src_val.isdigit():
+            source_type = "webcam"
+            camera_index = int(src_val)
+        elif src_val.startswith("/dev/video"):
+            source_type = "webcam"
+            camera_index = src_val
+        else:
+            source_type = "video"
+            video_file = src_val
 
     if source_type == "video" and not os.path.exists(video_file):
         print(f"[Notice] Chưa có file video '{video_file}', tự động sinh video mô phỏng...")
@@ -67,9 +99,9 @@ def main():
 
     camera = CameraReader(
         source_type=source_type,
-        camera_index=cam_cfg.get("index", 0),
+        camera_index=camera_index,
         video_path=video_file,
-        stream_url=cam_cfg.get("stream_url", ""),
+        stream_url=stream_url,
         width=cam_cfg.get("width", 640),
         height=cam_cfg.get("height", 480),
         fps=cam_cfg.get("fps", 15),
@@ -87,6 +119,9 @@ def main():
         runtime=model_cfg.get("runtime", "auto")
     )
 
+    class_labels = [str(lbl).lower() for lbl in model_cfg.get("labels", ["bottle_cap", "pen_cap"])]
+    color_target_classes = {str(c).lower() for c in color_cfg.get("target_classes", class_labels)}
+
     color_analyzer = ColorAnalyzer(
         target_colors=color_cfg.get("trained_colors", ["red", "blue", "green", "yellow", "white"]),
         confidence_threshold=color_cfg.get("confidence_threshold", 0.70)
@@ -96,14 +131,16 @@ def main():
     max_disappeared_detects = max(2, math.ceil(counter_cfg.get("max_disappeared_frames", 10) / detect_interval))
     tracker = CentroidTracker(
         max_disappeared=max_disappeared_detects,
-        max_distance=counter_cfg.get("max_track_distance", 60)
+        max_distance=counter_cfg.get("max_track_distance", 60),
+        match_by_class=counter_cfg.get("match_by_class", True)
     )
 
     counter = LineCounter(
         line_y=counter_cfg.get("line_y", 240),
         buffer_zone=counter_cfg.get("buffer_zone", 25),
         direction=counter_cfg.get("direction", "down"),
-        tracked_colors=color_cfg.get("trained_colors")
+        tracked_colors=color_cfg.get("trained_colors"),
+        class_labels=class_labels
     )
 
     visualizer = Visualizer(
@@ -113,7 +150,7 @@ def main():
 
     # 3. Khởi tạo MQTT Publisher
     mqtt_publisher = None
-    if mqtt_cfg.get("enabled", True):
+    if mqtt_cfg.get("enabled", True) and not args.no_mqtt:
         mqtt_publisher = MqttPublisher(
             device_id=dev_cfg.get("id", "arduino_lab_node"),
             broker=mqtt_cfg.get("broker", "localhost"),
@@ -164,7 +201,7 @@ def main():
     detections = []
     object_colors = {}
 
-    show_window = disp_cfg.get("show_window", False)
+    show_window = True if args.show else disp_cfg.get("show_window", False)
     window_name = disp_cfg.get("window_name", "Edge AI Bottle Cap Counter")
     profiler = StageProfiler(
         enabled=prof_cfg.get("enabled", False),
@@ -204,11 +241,16 @@ def main():
                     else:
                         profiler.mark("detect")
 
-                    # Bước 2b: Phân loại màu sắc cho từng nắp chai (chỉ ở frame detect)
+                    # Bước 2b: Phân loại màu sắc cho từng vật thể thuộc target_classes (chỉ ở frame detect)
                     t_c0 = time.perf_counter()
                     detections = []
                     for box in raw_detections:
-                        c_name, c_conf = color_analyzer.classify_color(frame, box)
+                        cls_id = int(box[5]) if len(box) >= 6 else 0
+                        cls_name = class_labels[cls_id] if 0 <= cls_id < len(class_labels) else f"class_{cls_id}"
+                        if cls_name in color_target_classes:
+                            c_name, c_conf = color_analyzer.classify_color(frame, box)
+                        else:
+                            c_name, c_conf = ("n/a", 1.0)
                         detections.append(list(box) + [c_name, c_conf])
                     profiler.add("color", (time.perf_counter() - t_c0) * 1000.0)
 
@@ -252,12 +294,14 @@ def main():
                     if just_counted:
                         mqtt_publisher.publish_count(
                             total_caps, current_fps, status="running",
-                            counts_by_color=counts_by_color
+                            counts_by_color=counts_by_color,
+                            counts_by_class=counter.counts_by_class
                         )
                     elif now - last_heartbeat_time >= heartbeat_interval:
                         mqtt_publisher.publish_count(
                             total_caps, current_fps, status="running",
-                            counts_by_color=counts_by_color
+                            counts_by_color=counts_by_color,
+                            counts_by_class=counter.counts_by_class
                         )
                         last_heartbeat_time = now
                 profiler.mark("mqtt")
@@ -275,7 +319,9 @@ def main():
                         current_fps, counts_by_color=counts_by_color,
                         source_type=source_type.upper(),
                         just_counted=just_counted, mqtt_connected=is_mqtt_online,
-                        object_colors=object_colors
+                        object_colors=object_colors,
+                        counts_by_class=counter.counts_by_class,
+                        class_labels=class_labels
                     )
                     profiler.mark("render")
 
@@ -293,8 +339,12 @@ def main():
                 if not show_window:
                     # Chế độ Headless: in log tóm tắt ra console mỗi 15 frame
                     if frame_count % 15 == 0:
+                        cls_summary = " ".join([
+                            f"{('BOTTLE' if k in ('bottle_cap', 'cap') else ('PEN' if k in ('pen_cap', 'pen') else k.upper()))}:{v}"
+                            for k, v in counter.counts_by_class.items()
+                        ])
                         summary = " ".join([f"{k.upper()}:{v}" for k, v in counts_by_color.items() if v > 0])
-                        print(f"[STATUS] Count: {total_caps} ({summary}) | FPS: {current_fps:.1f} | Detections: {len(detections)}")
+                        print(f"[STATUS] Count: {total_caps} [{cls_summary}] ({summary}) | FPS: {current_fps:.1f} | Detections: {len(detections)}")
                 profiler.end_frame()
             if show_window:
                 key = cv2.waitKey(20 if not paused else 50) & 0xFF

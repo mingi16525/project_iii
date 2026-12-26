@@ -10,7 +10,7 @@ from ultralytics import YOLO
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MODELS_DIR = os.path.join(ROOT_DIR, "models")
 INPUT_MODEL = os.path.join(MODELS_DIR, "yolov8n_cap.pt")
-IMG_SIZE = 320
+IMG_SIZE = 224
 
 
 def main():

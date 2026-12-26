@@ -11,28 +11,33 @@ import numpy as np
 
 
 def generate_simulation_video(output_path="simulation/conveyor_simulation.mp4",
-                               num_caps=15, width=640, height=480, fps=25, duration_sec=18):
+                               num_caps=15, width=640, height=480, fps=25, duration_sec=18,
+                               num_pen_caps=0):
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     cap_radius = 28
     speed_y = 3.2
+    total_objs = num_caps + num_pen_caps
 
-    # Đảm bảo khoảng cách tối thiểu giữa 2 nắp liên tiếp >= 75px để không bị chồng lấn
-    min_interval = max(24, int(75 / speed_y))
-    # Số frame cần thiết để nắp cuối cùng kịp trôi qua vạch đếm (line_y=240)
-    min_frames_needed = 40 + max(0, num_caps - 1) * min_interval + int((240 + 80) / speed_y) + 30
+    # Đảm bảo khoảng cách tối thiểu giữa 2 vật liên tiếp >= 80px để không bị chồng lấn
+    min_interval = max(25, int(80 / speed_y))
+    # Số frame cần thiết để vật cuối cùng kịp trôi qua vạch đếm (line_y=240)
+    min_frames_needed = 40 + max(0, total_objs - 1) * min_interval + int((240 + 80) / speed_y) + 30
     total_frames = max(int(fps * duration_sec), min_frames_needed)
     actual_duration = round(total_frames / fps, 1)
 
     start_frame_interval = min_interval
-    if num_caps > 1:
+    if total_objs > 1:
         available_span = total_frames - int((240 + 80) / speed_y) - 70
-        start_frame_interval = max(min_interval, int(available_span / (num_caps - 1)))
+        start_frame_interval = max(min_interval, int(available_span / (total_objs - 1)))
 
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
     out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
 
     print(f"[Sim Generator] Đang khởi tạo video mô phỏng: {output_path}")
-    print(f"[Sim Generator] Số nắp chai chuẩn (Ground Truth): {num_caps} nắp")
+    if num_pen_caps > 0:
+        print(f"[Sim Generator] Số lượng chuẩn: {num_caps} nắp chai + {num_pen_caps} nắp bút = {total_objs}")
+    else:
+        print(f"[Sim Generator] Số nắp chai chuẩn (Ground Truth): {num_caps} nắp")
     print(f"[Sim Generator] Độ phân giải: {width}x{height} | {fps} FPS | Thời lượng: {actual_duration}s ({total_frames} frames)")
 
     # Danh sách màu nắp chai mô phỏng: phủ đủ 12 màu cơ bản đã cấu hình dải HSV,
@@ -53,13 +58,28 @@ def generate_simulation_video(output_path="simulation/conveyor_simulation.mp4",
         {"bgr": (170, 195, 215), "expected": "unknown"},  # Be/kem (MÀU LẠ - ngoài danh mục!)
     ]
 
+    # Tạo danh sách xen kẽ nắp chai và nắp bút (nếu có)
+    kinds = ["bottle_cap"] * num_caps
+    if num_pen_caps > 0:
+        combined = []
+        b_rem, p_rem = num_caps, num_pen_caps
+        while b_rem > 0 or p_rem > 0:
+            if b_rem > 0:
+                combined.append("bottle_cap")
+                b_rem -= 1
+            if p_rem > 0:
+                combined.append("pen_cap")
+                p_rem -= 1
+        kinds = combined
+
     caps = []
-    for i in range(num_caps):
+    for i, kind in enumerate(kinds):
         spec = cap_specs[i % len(cap_specs)]
         start_f = 40 + i * start_frame_interval
         start_x = 320 + int(np.sin(i * 1.5) * 60)
         caps.append({
             "id": i + 1,
+            "kind": kind,
             "x": start_x,
             "y": -cap_radius * 2,
             "start_frame": start_f,
@@ -95,16 +115,25 @@ def generate_simulation_video(output_path="simulation/conveyor_simulation.mp4",
                 r = cap["radius"]
 
                 if -r <= cy <= height + r:
-                    # Vẽ bóng đổ mờ
-                    cv2.circle(frame, (cx + 3, cy + 3), r, (35, 35, 35), -1)
-                    # Vẽ thân nắp chai tròn
-                    cv2.circle(frame, (cx, cy), r, cap["color"], -1)
-                    # Vẽ viền nắp ngoài
-                    cv2.circle(frame, (cx, cy), r, (30, 30, 30), 2)
-                    # Vẽ vòng gân tròn bên trong nắp chai
-                    cv2.circle(frame, (cx, cy), int(r * 0.65), (20, 20, 20), 1)
-                    # Điểm bóng sáng phản quang
-                    cv2.circle(frame, (cx - 8, cy - 8), 4, (255, 255, 255), -1)
+                    if cap["kind"] == "bottle_cap":
+                        # Vẽ bóng đổ mờ
+                        cv2.circle(frame, (cx + 3, cy + 3), r, (35, 35, 35), -1)
+                        # Vẽ thân nắp chai tròn
+                        cv2.circle(frame, (cx, cy), r, cap["color"], -1)
+                        # Vẽ viền nắp ngoài
+                        cv2.circle(frame, (cx, cy), r, (30, 30, 30), 2)
+                        # Vẽ vòng gân tròn bên trong nắp chai
+                        cv2.circle(frame, (cx, cy), int(r * 0.65), (20, 20, 20), 1)
+                        # Điểm bóng sáng phản quang
+                        cv2.circle(frame, (cx - 8, cy - 8), 4, (255, 255, 255), -1)
+                    else:
+                        # Nắp bút hình chữ nhật thuôn (70x24)
+                        pw, ph = 35, 12
+                        cv2.rectangle(frame, (cx - pw + 3, cy - ph + 3), (cx + pw + 3, cy + ph + 3), (35, 35, 35), -1)
+                        cv2.rectangle(frame, (cx - pw, cy - ph), (cx + pw, cy + ph), cap["color"], -1)
+                        cv2.rectangle(frame, (cx - pw, cy - ph), (cx + pw, cy + ph), (30, 30, 30), 2)
+                        # Thanh cài nắp bút
+                        cv2.rectangle(frame, (cx - 10, cy - ph), (cx + pw - 6, cy - ph + 4), (40, 40, 40), -1)
 
         # Ghi frame vào video
         out.write(frame)

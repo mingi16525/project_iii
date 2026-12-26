@@ -46,7 +46,7 @@ model:
   # Giới hạn: nắp không được dịch quá ~30px (nửa đường kính nắp) giữa 2 lần suy luận,
   # nếu không tracker mất dấu và đếm bị hụt. Băng tải càng nhanh thì N phải càng nhỏ.
   detect_interval: 2
-  labels: ["cap"]                   # Nhãn vật thể cần đếm
+  labels: ["bottle_cap", "pen_cap"]  # Danh sách các lớp theo đúng thứ tự class ID (0: bottle_cap, 1: pen_cap)
 
 counter:
   line_y: 240                       # Tọa độ Y của vạch ảo ngang (0-480)
@@ -54,6 +54,7 @@ counter:
   direction: "down"                 # Hướng di chuyển nắp chai: "down" (từ trên xuống) hoặc "up"
   max_disappeared_frames: 10        # Số frame tối đa nắp biến mất trước khi xóa khỏi tracker
   max_track_distance: 60            # Bán kính khớp cơ bản (px) trước khi cộng thêm gating theo tốc độ
+  match_by_class: true              # Chỉ ghép track cùng loại vật thể (tránh nhảy nhầm ID giữa nắp chai và nắp bút)
 
 color:
   enabled: true
@@ -61,6 +62,7 @@ color:
   # nếu muốn hệ thống coi màu đó là "unknown"):
   trained_colors: ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "brown", "white", "gray", "black"]
   confidence_threshold: 0.70        # Ngưỡng chính xác màu đơn tối thiểu (70%)
+  target_classes: ["bottle_cap", "pen_cap"]  # Danh sách các loại vật thể thực hiện phân tích màu HSV
   # Chiến lược phân loại: Hỗ trợ tự động phân loại đơn sắc, phối 2 màu (Dual-Color) và đa màu (Multicolor)
 
 mqtt:

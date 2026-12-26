@@ -4,6 +4,7 @@ train: images/train
 val: images/val
 
 # Số lượng và tên các lớp (Classes)
-nc: 1
+nc: 2
 names:
   0: bottle_cap
+  1: pen_cap

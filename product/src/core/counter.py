@@ -4,7 +4,8 @@ Xử lý logic cắt qua vạch ảo nằm ngang và thống kê phân loại s�
 """
 
 class LineCounter:
-    def __init__(self, line_y=240, buffer_zone=25, direction="down", tracked_colors=None):
+    def __init__(self, line_y=240, buffer_zone=25, direction="down",
+                 tracked_colors=None, class_labels=None):
         self.line_y = line_y
         self.buffer_zone = buffer_zone
         self.direction = direction.lower()
@@ -12,8 +13,12 @@ class LineCounter:
         self.total_caps = 0
         self.counted_ids = set()           # Lưu các object_id đã được đếm
         self.last_counted_time = 0.0
-        self.just_counted_event = False    # Bật True khi có nắp vừa mới cắt vạch
+        self.just_counted_event = False    # Bật True khi có vật thể vừa mới cắt vạch
         self.last_counted_color = "unknown"
+
+        self.class_labels = [str(lbl).lower() for lbl in (class_labels or ["bottle_cap", "pen_cap"])]
+        self.counts_by_class = {lbl: 0 for lbl in self.class_labels}
+        self.last_counted_class = self.class_labels[0] if self.class_labels else "object"
 
         # Bảng thống kê số lượng theo từng màu cơ bản
         self.counts_by_color = {
@@ -81,7 +86,15 @@ class LineCounter:
                 self.counted_ids.add(obj_id)
                 self.just_counted_event = True
 
-                # Xác định màu sắc nắp chai vừa cắt vạch
+                # Xác định loại vật thể và màu sắc vừa cắt vạch
+                cls_id = tracker.get_class(obj_id) if hasattr(tracker, "get_class") else 0
+                if 0 <= cls_id < len(self.class_labels):
+                    cls_name = self.class_labels[cls_id]
+                else:
+                    cls_name = f"class_{cls_id}"
+                self.last_counted_class = cls_name
+                self.counts_by_class[cls_name] = self.counts_by_class.get(cls_name, 0) + 1
+
                 color_info = object_colors.get(obj_id, ("unknown", 0.0))
                 color_name = color_info[0] if isinstance(color_info, (list, tuple)) else color_info
                 conf_color = color_info[1] if isinstance(color_info, (list, tuple)) and len(color_info) > 1 else 0.0
@@ -90,9 +103,9 @@ class LineCounter:
                 self.counts_by_color[color_name] = self.counts_by_color.get(color_name, 0) + 1
 
                 if color_name == "unknown":
-                    print(f"[LineCounter] >> NẮP CHAI #{self.total_caps} [MÀU: UNKNOWN COLOR] CẮT VẠCH! (ID: {obj_id})")
+                    print(f"[LineCounter] >> [{cls_name.upper()}] #{self.total_caps} [MÀU: UNKNOWN COLOR] CẮT VẠCH! (ID: {obj_id})")
                 else:
-                    print(f"[LineCounter] >> NẮP CHAI #{self.total_caps} [MÀU: {color_name.upper()} ({int(conf_color*100)}%)] CẮT VẠCH! (ID: {obj_id})")
+                    print(f"[LineCounter] >> [{cls_name.upper()}] #{self.total_caps} [MÀU: {color_name.upper()} ({int(conf_color*100)}%)] CẮT VẠCH! (ID: {obj_id})")
 
         return self.total_caps, self.counts_by_color, self.just_counted_event
 
@@ -102,6 +115,9 @@ class LineCounter:
         self.counted_ids.clear()
         self.just_counted_event = False
         self.last_counted_color = "unknown"
+        self.last_counted_class = self.class_labels[0] if self.class_labels else "object"
         for k in self.counts_by_color:
             self.counts_by_color[k] = 0
+        for k in self.counts_by_class:
+            self.counts_by_class[k] = 0
         print("[LineCounter] Đã đặt lại bộ đếm về 0.")
